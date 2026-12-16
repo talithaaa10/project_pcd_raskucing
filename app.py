@@ -14,13 +14,14 @@ except Exception:
 
 
 # ============================================================
-# 1. KONFIGURASI & DATA RAS KUCING
+# 1. KONFIGURASI & DATA RAS KUCING (SESUAI NOTEBOOK)
 # ============================================================
 NAMA_FILE_MODEL = "model_kucing.tflite"
-UKURAN_INPUT = (224, 224)
+NAMA_FILE_LABEL = "labels_kucing.txt"
+IMG_SIZE = (224, 224)
 BATAS_KEYAKINAN = 0.55
 
-# Urutan kunci HARUS sama persis dengan indeks kelas model saat pelatihan (0 s/d 4)
+# Urutan kunci sama dengan indeks kelas pada labels_kucing.txt (0 s/d 4)
 INFO_RAS_KUCING = {
     "Bengal": {
         "nama_lengkap": "Kucing Bengal",
@@ -64,7 +65,22 @@ INFO_RAS_KUCING = {
     },
 }
 
-DAFTAR_RAS = list(INFO_RAS_KUCING.keys())
+
+def muat_label() -> list[str]:
+    """Muat daftar kelas dari labels_kucing.txt hasil notebook, dengan fallback default."""
+    folder_app = os.path.dirname(os.path.abspath(__file__))
+    path_label = os.path.join(folder_app, NAMA_FILE_LABEL)
+
+    if os.path.exists(path_label):
+        with open(path_label, "r", encoding="utf-8") as file:
+            daftar = [baris.strip() for baris in file if baris.strip()]
+        if daftar:
+            return daftar
+
+    return list(INFO_RAS_KUCING.keys())
+
+
+DAFTAR_RAS = muat_label()
 
 
 # ============================================================
@@ -120,8 +136,9 @@ def baca_gambar(file_foto) -> Image.Image:
 
 
 def preprocess_gambar(gambar_rgb: Image.Image):
-    """Ubah ukuran gambar ke 224x224 dan normalisasi piksel ke rentang -1 s/d 1."""
-    gambar_224 = gambar_rgb.resize(UKURAN_INPUT)
+    """Resize ke 224x224 dan normalisasi piksel ke -1 s/d 1 (setara preprocess_input MobileNetV2)."""
+    gambar_224 = gambar_rgb.resize(IMG_SIZE)
+    # Rumus ini setara secara matematis dengan tf.keras.applications.mobilenet_v2.preprocess_input
     array_normal = (np.asarray(gambar_224, dtype=np.float32) / 127.5) - 1.0
     input_tensor = np.expand_dims(array_normal, axis=0)
     return gambar_224, input_tensor
@@ -165,9 +182,10 @@ def tampilkan_sidebar():
     """Tampilkan ringkasan model dan daftar kelas di sidebar."""
     with st.sidebar:
         st.title("Identifikasi Ras Kucing", anchor=False)
-        st.caption("Model: MobileNetV2 (Input 224 × 224 RGB)")
+        st.caption("Model: MobileNetV2 TFLite (float16, 224 × 224 RGB)")
         st.metric("Akurasi Validasi", "94,08%")
         st.metric("Akurasi Pengujian", "94,20%")
+        st.metric("Loss Pengujian", "0,2385")
         st.markdown("**5 Kelas Ras:**")
         for idx, ras in enumerate(DAFTAR_RAS):
             st.write(f"`{idx}` — {ras}")
@@ -230,7 +248,16 @@ def tampilkan_tab_scan():
             return
 
         ras_teratas, skor_teratas = hasil_urut[0]
-        detail = INFO_RAS_KUCING[ras_teratas]
+        detail = INFO_RAS_KUCING.get(
+            ras_teratas,
+            {
+                "nama_lengkap": ras_teratas,
+                "ciri_fisik": "-",
+                "karakter": "-",
+                "perawatan": "-",
+                "kesehatan": "-",
+            },
+        )
 
         with st.container(border=True):
             st.success(f"Hasil Prediksi: **{detail['nama_lengkap']}**")
@@ -254,6 +281,7 @@ def tampilkan_tab_scan():
             tampilkan_info_ras(detail)
 
         with st.expander("Detail Input Gambar (224 × 224 RGB)"):
+            st.caption("Pipeline notebook: RGB → Resize 224×224 → Normalisasi MobileNetV2 (-1 s/d 1)")
             st.image(gambar_224, caption="Input 224 × 224 px", width=200)
             st.code(
                 f"Ukuran Asli : {gambar_rgb.size[0]} x {gambar_rgb.size[1]} px\n"
@@ -268,56 +296,71 @@ def tampilkan_tab_ensiklopedia():
     kol_katalog = st.columns(2)
 
     for idx, nama_ras in enumerate(DAFTAR_RAS):
-        info = INFO_RAS_KUCING[nama_ras]
+        info = INFO_RAS_KUCING.get(nama_ras)
+        if info is None:
+            continue
         with kol_katalog[idx % 2]:
             with st.container(border=True):
                 st.markdown(f"**{info['nama_lengkap']}**")
-                st.caption(f"Jumlah data: {info['jumlah_data']:,} foto")
+                st.caption(f"Jumlah data: {info['jumlah_data']:,} citra")
                 tampilkan_info_ras(info)
 
 
 def tampilkan_tab_ringkasan():
-    """Tampilkan ringkasan dataset, arsitektur MobileNetV2, dan riwayat pelatihan."""
-    st.subheader("Ringkasan & Evaluasi Model", anchor=False)
+    """Tampilkan ringkasan dataset, preprocessing, arsitektur, dan evaluasi sesuai notebook."""
+    st.subheader("Ringkasan & Evaluasi Model (tubes_pcd.ipynb)", anchor=False)
 
     m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Total Data Awal", "126.607")
+    m1.metric("Total Citra Awal", "126.607", "67 kelas, 0 rusak")
     m2.metric("Data Terpilih (5 Kelas)", "60.839")
-    m3.metric("Akurasi Validasi", "94,08%")
-    m4.metric("Akurasi Pengujian", "94,20%")
+    m3.metric("Akurasi Validasi", "94,08%", "Loss 0,2416")
+    m4.metric("Akurasi Pengujian", "94,20%", "Loss 0,2385")
 
-    st.markdown("**1. Distribusi Data per Ras**")
+    st.markdown("**1. Pemilihan Data & Data Issue (Bagian A & C)**")
+    jumlah_per_ras = [INFO_RAS_KUCING[ras]["jumlah_data"] for ras in DAFTAR_RAS]
+    total_terpilih = sum(jumlah_per_ras)
     st.dataframe(
         {
             "Nomor Kelas": list(range(len(DAFTAR_RAS))),
             "Nama Ras Kucing": DAFTAR_RAS,
-            "Jumlah Foto": [INFO_RAS_KUCING[ras]["jumlah_data"] for ras in DAFTAR_RAS],
+            "Jumlah Citra": jumlah_per_ras,
+            "Persentase": [f"{jumlah / total_terpilih * 100:.2f}%" for jumlah in jumlah_per_ras],
         },
         use_container_width=True,
         hide_index=True,
     )
+    st.info(
+        "Sumber dataset: `ma7555/cat-breeds-dataset` (126.607 citra valid, 0 citra rusak). "
+        "Dipilih maksimal 5 kelas dengan syarat `MIN_GAMBAR = 100`. Isu ketidakseimbangan kelas: "
+        "`Domestic Short Hair` mendominasi 53.027 citra (87,16%)."
+    )
 
-    st.markdown("**2. Pembagian Dataset (80% Latih, 10% Validasi, 10% Uji)**")
+    st.markdown("**2. Preprocessing, Augmentasi & Pembagian Dataset (Bagian B)**")
     st.dataframe(
         {
-            "Bagian": ["Data Latih (80%)", "Data Validasi (10%)", "Data Uji (10%)"],
-            "Jumlah Foto": ["48.671 foto", "6.084 foto", "6.084 foto"],
+            "Bagian": ["Data Training (80%)", "Data Validation (10%)", "Data Testing (10%)"],
+            "Jumlah Citra": ["48.671 citra", "6.084 citra", "6.084 citra"],
         },
         use_container_width=True,
         hide_index=True,
     )
+    st.caption(
+        "Pembagian menggunakan `train_test_split(..., random_state=42, stratify)`. "
+        "Preprocessing: `RGB`, `Resize (224, 224)`, `preprocess_input` MobileNetV2 (`-1` s/d `1`), `BATCH_SIZE = 16`. "
+        "Augmentasi: `RandomFlip('horizontal')`, `RandomRotation(0.05)`, `RandomZoom(0.1)`."
+    )
 
-    st.markdown("**3. Arsitektur MobileNetV2**")
+    st.markdown("**3. Arsitektur MobileNetV2 & Konfigurasi Pelatihan**")
     st.dataframe(
         {
             "Lapisan": [
-                "Input Gambar",
-                "Augmentasi Data",
-                "MobileNetV2 (Pre-trained)",
-                "GlobalAveragePooling2D",
-                "Dense (128, ReLU)",
-                "Dropout (0.4)",
-                "Output (5 Kelas, Softmax)",
+                "Input",
+                "data_augmentation (Sequential)",
+                "mobilenetv2_1.00_224 (ImageNet, Frozen)",
+                "global_average_pooling2d",
+                "dense (128, ReLU, L2=0.001)",
+                "dropout (0.4)",
+                "dense_1 (5, Softmax)",
             ],
             "Output Shape": [
                 "(224, 224, 3)",
@@ -333,17 +376,40 @@ def tampilkan_tab_ringkasan():
         use_container_width=True,
         hide_index=True,
     )
+    st.caption(
+        "Total parameter: `2.422.597` (Trainable: `164.613`, Non-trainable: `2.257.984`). "
+        "Optimizer: `Adam (lr=0.0001)`, Loss: `sparse_categorical_crossentropy`, "
+        "Callbacks: `EarlyStopping (patience=3)`, `ReduceLROnPlateau (factor=0.2, patience=2)`, `ModelCheckpoint`, "
+        "lalu diekspor ke `TFLite (float16)` (`model_kucing.tflite` & `labels_kucing.txt`)."
+    )
 
-    st.markdown("**4. Riwayat Pelatihan (10 Epoch)**")
+    st.markdown("**4. Riwayat Pelatihan Lengkap (10 Epoch) & Evaluasi Uji**")
     st.dataframe(
         {
-            "Epoch": [1, 2, 4, 6, 8, 10],
-            "Akurasi Latih": ["91,98%", "93,07%", "93,53%", "93,86%", "94,01%", "94,01%"],
-            "Akurasi Validasi": ["93,69%", "93,92%", "94,10%", "93,92%", "94,05%", "94,08%"],
-            "Loss Validasi": ["0,3737", "0,3225", "0,2798", "0,2615", "0,2493", "0,2416"],
+            "Epoch": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+            "Akurasi Latih": [
+                "91,98%", "93,07%", "93,41%", "93,53%", "93,70%",
+                "93,86%", "93,98%", "94,01%", "94,01%", "94,01%",
+            ],
+            "Loss Latih": [
+                "0,4835", "0,3721", "0,3267", "0,3034", "0,2837",
+                "0,2709", "0,2617", "0,2537", "0,2504", "0,2447",
+            ],
+            "Akurasi Validasi": [
+                "93,69%", "93,92%", "93,69%", "94,10%", "94,00%",
+                "93,92%", "94,03%", "94,05%", "93,98%", "94,08%",
+            ],
+            "Loss Validasi": [
+                "0,3737", "0,3225", "0,3070", "0,2798", "0,2701",
+                "0,2615", "0,2579", "0,2493", "0,2516", "0,2416",
+            ],
         },
         use_container_width=True,
         hide_index=True,
+    )
+    st.caption(
+        "Bobot terbaik dipulihkan dari Epoch 10 (`val_loss = 0,2416`). "
+        "Hasil evaluasi pada 6.084 citra uji (`test_ds`): **Test Accuracy = 94,20%** (`0.941979`), **Test Loss = 0,2385** (`0.238539`)."
     )
 
 
