@@ -308,7 +308,7 @@ def tampilkan_tab_ensiklopedia():
 
 def tampilkan_tab_ringkasan():
     """Tampilkan ringkasan dataset, preprocessing, arsitektur, dan evaluasi sesuai notebook."""
-    st.subheader("Ringkasan & Evaluasi Model (tubes_pcd.ipynb)", anchor=False)
+    st.subheader("Ringkasan & Evaluasi Model", anchor=False)
 
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("Total Citra Awal", "126.607", "67 kelas, 0 rusak")
